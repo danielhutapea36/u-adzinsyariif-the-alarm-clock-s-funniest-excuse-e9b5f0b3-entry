@@ -1,143 +1,103 @@
 #!/usr/bin/env python3
-"""The Alarm Clock's Funniest Excuse — make.fun entry.
+"""One-line excuse from an alarm clock that failed to wake its owner.
 
-The program writes a single excuse line to entry.txt inside the
-output directory named by MAKEFUN_OUTPUT_DIR (or /output when that
-is unset). It is deterministic on purpose: only the standard
-library, no network, no random choices, no reading the clock, so
-every run writes the same bytes.
-
-The excuse itself is the alarm clock speaking for its own defence.
-It did ring, and on time — just in another time zone. A clock that
-travels a lot has that trouble; the shrug at the end is the punch.
-One line, first person, deadpan.
+Running this script produces entry.txt in the directory named by
+MAKEFUN_OUTPUT_DIR (falling back to /output). The output is always
+the same line: the clock insists it rang on time, just in another
+time zone, and points out that it travels a lot. Nothing here is
+random, nothing touches the network, and nothing reads the time,
+so two runs can never disagree.
 """
 
-import hashlib
 import os
 import sys
 from pathlib import Path
 
-EXCUSE = (
-    "I did ring on time \u2014 in another time zone. "
-    "I travel a lot, okay?"
-)
-
-CHAR_LIMIT = 100  # the competition's ceiling, counted in characters
-MAX_WORDS = 25  # sanity bound: a one-liner must stay a one-liner
-
-# Characters that look like nothing but are not nothing: a zero-width
-# space or a soft hyphen would let the judged text hide length the
-# eye cannot see, so the excuse must not contain any of them.
-INVISIBLE = "\u200b\u200c\u200d\ufeff\u00ad\u2060"
+LINE = "I did ring on time \u2014 in another time zone. I travel a lot, okay?"
+LIMIT = 100
+WORD_CAP = 25
+HIDDEN = frozenset("\u200b\u200c\u200d\ufeff\u00ad\u2060")
 
 
-def excuse():
-    """Return the excuse line, rejecting anything that breaks the gate.
+def problems(line):
+    """Collect every way the line could break the competition's gate.
 
-    The gate is the competition's own: one line, 1 to 100 characters,
-    no trailing newline, no hidden or control characters, and at
-    least one letter so the line is words, not punctuation.
+    Returns a list of complaints; an empty list means the line is a
+    legal entry: one line, between 1 and 100 characters, carrying at
+    least one letter, with no padding, no control characters and no
+    characters that are invisible to the eye.
     """
-    text = EXCUSE
-    if type(text) is not str:
-        raise TypeError("the excuse has to be text")
-    size = len(text)
-    if size < 1 or size > CHAR_LIMIT:
-        raise ValueError(
-            "the excuse has to be 1-%d characters, not %d"
-            % (CHAR_LIMIT, size)
+    complaints = []
+    if not isinstance(line, str):
+        return ["expected text, got something else"]
+    if not 1 <= len(line) <= LIMIT:
+        complaints.append(
+            "length %d is outside the 1-%d character gate" % (len(line), LIMIT)
         )
-    words = text.split()
-    if len(words) < 1 or len(words) > MAX_WORDS:
-        raise ValueError(
-            "the excuse has to be 1-%d words, not %d"
-            % (MAX_WORDS, len(words))
+    words = line.split()
+    if not 1 <= len(words) <= WORD_CAP:
+        complaints.append(
+            "word count %d is outside the 1-%d word bound" % (len(words), WORD_CAP)
         )
-    if text[-1] in "\r\n":
-        raise ValueError("the excuse must not end on a newline")
-    if "\n" in text or "\r" in text:
-        raise ValueError("the excuse has to be one line, not several")
-    stripped = text.strip()
-    if not stripped:
-        raise ValueError("the excuse must not be blank")
-    if stripped != text:
-        raise ValueError("the excuse must not be padded with spaces")
-    if not any(ch.isalpha() for ch in text):
-        raise ValueError("the excuse must hold at least one letter")
-    if any(ch in INVISIBLE for ch in text):
-        raise ValueError("the excuse must not hide invisible characters")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
-        raise ValueError("the excuse must not hold control characters")
-    return text
+    if line != line.strip():
+        complaints.append("leading or trailing whitespace is not allowed")
+    if not line.strip():
+        complaints.append("a blank line is not an excuse")
+    if "\n" in line or "\r" in line:
+        complaints.append("the excuse must fit on a single line")
+    if not any(c.isalpha() for c in line):
+        complaints.append("the line needs at least one letter")
+    if any(c in HIDDEN for c in line):
+        complaints.append("invisible characters are not allowed")
+    if any(ord(c) < 32 or ord(c) == 127 for c in line):
+        complaints.append("control characters are not allowed")
+    return complaints
 
 
-def write_excuse(out_dir):
-    """Check the excuse, write it, and prove the disk copy matches."""
-    text = excuse()
+def build(out_dir):
+    """Validate the line, write entry.txt, and check the write back."""
+    bad = problems(LINE)
+    if bad:
+        for item in bad:
+            print("invalid excuse: " + item, file=sys.stderr)
+        raise SystemExit(1)
     folder = Path(out_dir)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / "entry.txt"
-    payload = text.encode("utf-8")
+    payload = LINE.encode("utf-8")
     target.write_bytes(payload)
-    back = target.read_bytes()
-    if back != payload:
-        raise RuntimeError("entry.txt on disk is not the excuse")
-    decoded = back.decode("utf-8")
-    if decoded != text:
-        raise RuntimeError("entry.txt on disk reads back differently")
-    if len(decoded) > CHAR_LIMIT:
-        raise RuntimeError("entry.txt on disk breaks the character gate")
-    digest = hashlib.sha256(back).hexdigest()
+    if target.read_bytes() != payload:
+        raise SystemExit("entry.txt does not match the excuse")
+    if target.read_text(encoding="utf-8") != LINE:
+        raise SystemExit("entry.txt does not read back as the excuse")
     print(
-        "wrote %s: %d characters, %d words, %d bytes, sha256 %s"
-        % (target, len(text), len(text.split()), len(payload), digest)
+        "entry.txt ready: %d chars, %d words, %d bytes"
+        % (len(LINE), len(LINE.split()), len(payload))
     )
-    return target
 
 
-def parse_args(argv):
-    """Read --out-dir and --verify-only off the command line.
-
-    Returns (out_dir, verify_only). Anything else is a usage error
-    that exits 1; --help prints the usage and exits 0.
-    """
-    out_dir = None
-    verify_only = False
-    rest = list(argv)
-    while rest:
-        arg = rest.pop(0)
-        if arg == "--verify-only":
-            verify_only = True
-        elif arg == "--out-dir":
-            if not rest:
-                print("usage: main.py [--out-dir DIR] [--verify-only]",
-                      file=sys.stderr)
-                raise SystemExit(1)
-            out_dir = rest.pop(0)
-        elif arg in ("-h", "--help"):
-            print("usage: main.py [--out-dir DIR] [--verify-only]")
-            raise SystemExit(0)
-        else:
-            print("usage: main.py [--out-dir DIR] [--verify-only]",
-                  file=sys.stderr)
-            raise SystemExit(1)
-    return out_dir, verify_only
-
-
-def main(argv=None):
-    out_dir, verify_only = parse_args(
-        sys.argv[1:] if argv is None else argv)
-    if verify_only:
-        text = excuse()
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        print("excuse is valid: %d characters, %d words, sha256 %s"
-              % (len(text), len(text.split()), digest))
+def main():
+    args = sys.argv[1:]
+    if args == ["--verify-only"]:
+        bad = problems(LINE)
+        if bad:
+            for item in bad:
+                print("invalid excuse: " + item, file=sys.stderr)
+            return 1
+        print(
+            "excuse checks out: %d chars, %d words"
+            % (len(LINE), len(LINE.split()))
+        )
         return 0
-    folder = out_dir or os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    write_excuse(folder)
+    if len(args) == 2 and args[0] == "--out-dir":
+        build(args[1])
+        return 0
+    if args:
+        print("usage: main.py [--verify-only] [--out-dir DIR]", file=sys.stderr)
+        return 1
+    build(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
