@@ -6,7 +6,9 @@ MAKEFUN_OUTPUT_DIR (falling back to /output). The output is always
 the same line: the clock insists it rang on time, just in another
 time zone, and points out that it travels a lot. Nothing here is
 random, nothing touches the network, and nothing reads the time,
-so two runs can never disagree.
+so two runs can never disagree. The gate the script enforces is the
+competition's own: one line, 1 to 100 characters, no padding, no
+hidden or control characters, and at least one letter.
 """
 
 import os
